@@ -46,7 +46,7 @@ enum PlanStatus {
 enum RemediationKind {
   REMEDIATION_KIND_UNSPECIFIED = 0;
   REMEDIATION_KIND_CONFIG_ONLY = 1;     // config만 (OpenSSL 3.5+ / JDK 네이티브) — 레거시를 건드리지 않는다
-  REMEDIATION_KIND_PROVIDER_INJECT = 2; // provider 배치 + config (OpenSSL 3.0–3.4 / JCA provider JAR)
+  REMEDIATION_KIND_PROVIDER_INJECT = 2; // provider 배치 + config (OpenSSL 3.0+ / JCA provider JAR)
   REMEDIATION_KIND_FORK_REPLACE = 3;    // 포크 교체 (OpenSSL 1.1.1·1.0.2)
   REMEDIATION_KIND_PROXY_FRONT = 4;     // 프록시 프론팅 (레거시를 건드리지 않는 대안)
   REMEDIATION_KIND_REBUILD = 5;         // 재빌드(CI) — 정적·벤더링·셰이딩

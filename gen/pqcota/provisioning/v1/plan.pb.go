@@ -155,7 +155,7 @@ type RemediationKind int32
 const (
 	RemediationKind_REMEDIATION_KIND_UNSPECIFIED     RemediationKind = 0
 	RemediationKind_REMEDIATION_KIND_CONFIG_ONLY     RemediationKind = 1 // config만 (OpenSSL 3.5+ / JDK 네이티브) — 레거시를 건드리지 않는다
-	RemediationKind_REMEDIATION_KIND_PROVIDER_INJECT RemediationKind = 2 // provider 배치 + config (OpenSSL 3.0–3.4 / JCA provider JAR)
+	RemediationKind_REMEDIATION_KIND_PROVIDER_INJECT RemediationKind = 2 // provider 배치 + config (OpenSSL 3.0+ / JCA provider JAR)
 	RemediationKind_REMEDIATION_KIND_FORK_REPLACE    RemediationKind = 3 // 포크 교체 (OpenSSL 1.1.1·1.0.2)
 	RemediationKind_REMEDIATION_KIND_PROXY_FRONT     RemediationKind = 4 // 프록시 프론팅 (레거시를 건드리지 않는 대안)
 	RemediationKind_REMEDIATION_KIND_REBUILD         RemediationKind = 5 // 재빌드(CI) — 정적·벤더링·셰이딩
