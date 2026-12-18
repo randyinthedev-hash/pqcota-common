@@ -94,7 +94,12 @@ The typed view the core normalization pipeline derives from the `cbom_cyclonedx`
 
 > **`observed_count` is the number of distinct connection tuples whose handshake the capture observed** in its window for
 > that edge (from v0.13.0; up to v0.12.0 it counted handshake messages, several per connection). A tuple is both addresses
-> and ports and the protocol. A tuple reused within the window is counted once. **`app_key` names the application that opened those
+> and ports and the protocol. A tuple reused within the window is counted once. **The edge includes the negotiated group
+> and cipher** (from v0.26.0): connections in one window that negotiated a different group or cipher are separate edges,
+> and a connection whose negotiation was not seen is an edge with both left empty, not part of an edge that has them. A
+> HelloRetryRequest is not a negotiation; the values come from the ServerHello that follows it. If one tuple shows two
+> different non-empty values, both are left empty for that connection. Up to v0.25.0, such connections were counted in
+> the edge of the first connection seen, with its values. **`app_key` names the application that opened those
 > connections.** Each connection is matched to its own socket by both endpoints, so two applications talking to the same
 > destination are two edges. The source port is used only for that lookup and is not part of the edge. When the socket
 > was already closed by the time it was looked up, the application cannot be identified: the connection is still
