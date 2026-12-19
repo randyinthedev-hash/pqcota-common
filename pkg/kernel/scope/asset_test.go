@@ -23,7 +23,7 @@ func openssl(lib string, apps ...string) *discoveryv1.Finding {
 // 정책이 없으면 관측된 것 전부가 관리 대상이다(기본 포함 — 스코프를 안 쓰는 사용자를 막지 않는다).
 func TestNoPolicyKeepsEverything(t *testing.T) {
 	var p *scope.AssetPolicy
-	kept, excluded := p.Apply([]*discoveryv1.Finding{openssl("libssl.so.3"), openssl("libcrypto.so.3")})
+	kept, excluded := p.Apply("web-01", []*discoveryv1.Finding{openssl("libssl.so.3"), openssl("libcrypto.so.3")})
 	if len(kept) != 2 || excluded != 0 {
 		t.Errorf("with no policy everything must be kept: kept=%d excluded=%d", len(kept), excluded)
 	}
@@ -37,7 +37,7 @@ exclude,*,*,/usr/bin/python*,python runtime — not in scope
 	if err != nil {
 		t.Fatal(err)
 	}
-	kept, excluded := p.Apply([]*discoveryv1.Finding{
+	kept, excluded := p.Apply("web-01", []*discoveryv1.Finding{
 		openssl("libcrypto.so.3", "/usr/bin/python3.12"),
 		openssl("libssl.so.3", "/opt/apps/payment-gw"),
 	})
@@ -55,7 +55,7 @@ func TestIncludeOverridesExclude(t *testing.T) {
 exclude,openssl,libcrypto.so.*,*,exclude all
 include,openssl,libcrypto.so.3,/opt/apps/payment-gw,payment gateway only
 `))
-	kept, excluded := p.Apply([]*discoveryv1.Finding{
+	kept, excluded := p.Apply("web-01", []*discoveryv1.Finding{
 		openssl("libcrypto.so.3", "/opt/apps/payment-gw"), // 예외 → 유지
 		openssl("libcrypto.so.1", "/usr/sbin/sshd"),       // 제외
 	})
@@ -70,7 +70,7 @@ include,openssl,libcrypto.so.3,/opt/apps/payment-gw,payment gateway only
 // 공유 .so는 앱이 여럿이다 — 하나만 매치해도 규칙이 걸린다.
 func TestMultiAppAttribution(t *testing.T) {
 	p, _ := scope.LoadAssetPolicy(strings.NewReader("exclude,*,*,/usr/sbin/sshd,\n"))
-	kept, excluded := p.Apply([]*discoveryv1.Finding{
+	kept, excluded := p.Apply("web-01", []*discoveryv1.Finding{
 		openssl("libcrypto.so.3", "/opt/apps/payment-gw", "/usr/sbin/sshd"),
 	})
 	if len(kept) != 0 || excluded != 1 {
@@ -90,7 +90,7 @@ func TestSharedLibExcludeRescuedByTrailingInclude(t *testing.T) {
 	// (1) 구제 없음: 테스트 앱만 겨냥해 빼도 공유 .so 전체가 빠진다(운영 payment-gw 몫까지).
 	p1, _ := scope.LoadAssetPolicy(strings.NewReader(
 		"exclude,openssl,libcrypto.so.*,/opt/apps/internal-test-*,catches test apps\n"))
-	if kept, excl := p1.Apply([]*discoveryv1.Finding{shared()}); len(kept) != 0 || excl != 1 {
+	if kept, excl := p1.Apply("web-01", []*discoveryv1.Finding{shared()}); len(kept) != 0 || excl != 1 {
 		t.Fatalf("one matching app drops the whole shared .so (blast radius): kept=%d excl=%d", len(kept), excl)
 	}
 
@@ -98,7 +98,7 @@ func TestSharedLibExcludeRescuedByTrailingInclude(t *testing.T) {
 	p2, _ := scope.LoadAssetPolicy(strings.NewReader(
 		"exclude,openssl,libcrypto.so.*,/opt/apps/internal-test-*,catches test apps\n" +
 			"include,openssl,libcrypto.so.3,/opt/apps/payment-gw,production app — keep the shared .so\n"))
-	if kept, excl := p2.Apply([]*discoveryv1.Finding{shared()}); len(kept) != 1 || excl != 0 {
+	if kept, excl := p2.Apply("web-01", []*discoveryv1.Finding{shared()}); len(kept) != 1 || excl != 0 {
 		t.Fatalf("a later include must rescue the production app shared .so: kept=%d excl=%d", len(kept), excl)
 	}
 
@@ -106,7 +106,7 @@ func TestSharedLibExcludeRescuedByTrailingInclude(t *testing.T) {
 	p3, _ := scope.LoadAssetPolicy(strings.NewReader(
 		"include,openssl,libcrypto.so.3,/opt/apps/payment-gw,\n" +
 			"exclude,openssl,libcrypto.so.*,/opt/apps/internal-test-*,\n"))
-	if kept, _ := p3.Apply([]*discoveryv1.Finding{shared()}); len(kept) != 0 {
+	if kept, _ := p3.Apply("web-01", []*discoveryv1.Finding{shared()}); len(kept) != 0 {
 		t.Errorf("with include first the later exclude wins (last-wins, not unconditional priority): kept=%d", len(kept))
 	}
 }

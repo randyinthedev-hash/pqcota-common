@@ -33,7 +33,14 @@ type AssetRule struct {
 	Lib     string // 자산 이름 glob (openssl은 lib, jca는 provider 이름)
 	AppKey  string // 쓰는 앱 glob. 하나라도 맞으면 매치
 	Note    string // 왜 이 규칙을 뒀는지(사람용, 판정에 영향 없음)
+	// Node — 이 규칙을 적용할 노드(v0.27.0, pqcota#10). **빈 값만** 모든 노드다. 값이 있으면 스냅샷의 노드 ID와
+	// 정확히 같을 때만 적용한다. glob이 아니다 — `*`도 문자 그대로의 노드 ID다. 노드 ID에 `/`가 들어갈 수 있어
+	// path.Match의 `*`가 「모든 노드」가 되지 못하고, 한 노드만 겨냥하는 조건이 패턴으로 넓게 걸리면 안 된다.
+	Node string
 }
+
+// AppliesTo — 이 규칙이 노드 nodeID의 스냅샷에 적용되는지(노드 조건만 본다).
+func (r AssetRule) AppliesTo(nodeID string) bool { return r.Node == "" || r.Node == nodeID }
 
 // AssetPolicy — 자산 스코프 정책. 규칙이 없으면 **전부 관리 대상**이다(기본 포함).
 //
@@ -48,14 +55,44 @@ type AssetPolicy struct {
 	Rules []AssetRule
 }
 
-// Managed — 이 finding을 계속 관리(수집·적재)할 대상으로 볼지.
-func (p *AssetPolicy) Managed(f *discoveryv1.Finding) bool {
+// ForNode — 노드 nodeID에 적용되는 규칙만, 원래 순서로. 처리 조건 지문이 이것만 담는다(다른 노드의 규칙을
+// 고쳐도 이 노드의 지문은 그대로다).
+func (p *AssetPolicy) ForNode(nodeID string) []AssetRule {
+	if p == nil {
+		return nil
+	}
+	var out []AssetRule
+	for _, r := range p.Rules {
+		if r.AppliesTo(nodeID) {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// NamedNodes — 노드 조건이 있는 규칙이 가리키는 노드 ID와 그 규칙의 번호(1부터, Rules의 순서). 적재기가 이번
+// 적재에 없는 노드를 가리키는 규칙을 알리는 데 쓴다.
+func (p *AssetPolicy) NamedNodes() map[string][]int {
+	if p == nil {
+		return nil
+	}
+	out := map[string][]int{}
+	for i, r := range p.Rules {
+		if r.Node != "" {
+			out[r.Node] = append(out[r.Node], i+1)
+		}
+	}
+	return out
+}
+
+// Managed — 노드 nodeID의 스냅샷에서 이 finding을 계속 관리(수집·적재)할 대상으로 볼지.
+func (p *AssetPolicy) Managed(nodeID string, f *discoveryv1.Finding) bool {
 	if p == nil || len(p.Rules) == 0 {
 		return true
 	}
 	managed := true
 	for _, r := range p.Rules {
-		if !r.matches(f) {
+		if !r.AppliesTo(nodeID) || !r.matches(f) {
 			continue
 		}
 		managed = !r.Exclude // exclude면 false, include면 true(뒤 규칙이 우선한다)
@@ -65,12 +102,13 @@ func (p *AssetPolicy) Managed(f *discoveryv1.Finding) bool {
 
 // Apply — findings를 관리 대상만 남기고 거른다. 제외분은 **버리지 않고 세어서** 돌려준다
 // (호출자가 "정책 제외 N건"으로 고지해야 한다 — 제외 ≠ 부재).
-func (p *AssetPolicy) Apply(fs []*discoveryv1.Finding) (kept []*discoveryv1.Finding, excluded int) {
+// nodeID는 이 findings가 속한 스냅샷의 노드 ID다.
+func (p *AssetPolicy) Apply(nodeID string, fs []*discoveryv1.Finding) (kept []*discoveryv1.Finding, excluded int) {
 	if p == nil || len(p.Rules) == 0 {
 		return fs, 0
 	}
 	for _, f := range fs {
-		if p.Managed(f) {
+		if p.Managed(nodeID, f) {
 			kept = append(kept, f)
 		} else {
 			excluded++
@@ -131,11 +169,20 @@ func globOK(pattern, value string) bool {
 	return false
 }
 
-// LoadAssetPolicy — CSV로 정책을 읽는다. 헤더: action,runtime,lib,app_key,note
+// 정책 CSV의 칸 이름. 헤더가 있으면 이 순서·이름 그대로여야 한다(다섯 칸 또는 node까지 여섯 칸).
+var assetColumns = []string{"action", "runtime", "lib", "app_key", "note", "node"}
+
+// LoadAssetPolicy — CSV로 정책을 읽는다. 헤더: action,runtime,lib,app_key,note[,node]
 //
 //	exclude,openssl,libcrypto.so.*,/usr/bin/python*,python 런타임 — 관리 대상 아님
 //	exclude,*,*,/usr/sbin/sshd,sshd는 OS 패치로 관리
 //	include,openssl,libssl.so.3,*,결제 게이트웨이 — 위 제외의 예외
+//	exclude,openssl,libcrypto*,,OS 패키지,pay-db
+//
+// 칸 수는 헤더가 정한다(v0.27.0부터). **`node` 칸은 헤더에 `node`를 적었을 때만** 읽는다. 헤더가 없거나 헤더가
+// 다섯 칸이면 다섯 칸까지만 받는다. 받지 않는 꼴: 헤더의 칸 이름·순서가 위와 다름, 그 칸 수를 넘는 칸에 값이 있음.
+// 예전에는 다섯째 칸 뒤를 말없이 버렸다. 그 값(대개 메모의 따옴표 없는 쉼표 뒤)을 이제 와서 노드 조건으로 읽으면
+// 기존 정책의 적용 범위가 말없이 달라지므로, 버리지도 읽지도 않고 거부한다. 끝에 붙은 빈 칸(줄 끝 쉼표)은 받는다.
 func LoadAssetPolicy(r io.Reader) (*AssetPolicy, error) {
 	cr := csv.NewReader(r)
 	cr.FieldsPerRecord = -1
@@ -145,13 +192,37 @@ func LoadAssetPolicy(r io.Reader) (*AssetPolicy, error) {
 		return nil, fmt.Errorf("asset scope CSV: %w", err)
 	}
 	p := &AssetPolicy{}
+	width := 5 // 헤더가 없으면 다섯 칸까지. node 칸은 헤더에 적어야 읽는다
+	seenRow := false
 	for i, row := range rows {
 		if len(row) == 0 || strings.HasPrefix(strings.TrimSpace(row[0]), "#") {
 			continue
 		}
+		first := !seenRow
+		seenRow = true
 		action := strings.ToLower(strings.TrimSpace(row[0]))
-		if i == 0 && action == "action" {
-			continue // 헤더
+		if first && action == "action" {
+			names := trimTrailingEmpty(row)
+			if len(names) < 5 || len(names) > len(assetColumns) {
+				return nil, fmt.Errorf("asset scope row %d: the header must be %s or %s (got %q)",
+					i+1, strings.Join(assetColumns[:5], ","), strings.Join(assetColumns, ","), strings.Join(row, ","))
+			}
+			for c, n := range names {
+				if strings.ToLower(strings.TrimSpace(n)) != assetColumns[c] {
+					return nil, fmt.Errorf("asset scope row %d: header column %d must be %q (got %q); the header must be %s or %s",
+						i+1, c+1, assetColumns[c], n, strings.Join(assetColumns[:5], ","), strings.Join(assetColumns, ","))
+				}
+			}
+			width = len(names)
+			continue
+		}
+		if n := len(trimTrailingEmpty(row)); n > width {
+			hint := "if the note contains a comma, put the note in double quotes"
+			if width == 5 {
+				hint += `; to give a node, use the header "` + strings.Join(assetColumns, ",") + `"`
+			}
+			return nil, fmt.Errorf("asset scope row %d: column %d has a value, but rules have %d columns (%s) — %s",
+				i+1, n, width, strings.Join(assetColumns[:width], ","), hint)
 		}
 		var rule AssetRule
 		switch action {
@@ -169,8 +240,17 @@ func LoadAssetPolicy(r io.Reader) (*AssetPolicy, error) {
 			}
 			return ""
 		}
-		rule.Runtime, rule.Lib, rule.AppKey, rule.Note = get(1), get(2), get(3), get(4)
+		rule.Runtime, rule.Lib, rule.AppKey, rule.Note, rule.Node = get(1), get(2), get(3), get(4), get(5)
 		p.Rules = append(p.Rules, rule)
 	}
 	return p, nil
+}
+
+// trimTrailingEmpty — 끝에 붙은 빈 칸(공백뿐인 칸 포함)을 뗀다.
+func trimTrailingEmpty(row []string) []string {
+	n := len(row)
+	for n > 0 && strings.TrimSpace(row[n-1]) == "" {
+		n--
+	}
+	return row[:n]
 }
