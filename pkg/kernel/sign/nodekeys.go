@@ -148,8 +148,8 @@ func (k *NodeKeys) Match(res *discoveryv1.CollectionResult) (NodeKey, bool) {
 func VerifyNodeBound(k *NodeKeys, res *discoveryv1.CollectionResult) error {
 	env := res.GetEnvelope()
 	id, node := env.GetCollectorId(), env.GetTargetNodeId()
-	if !strings.HasPrefix(env.GetSignature(), Prefix) {
-		return ErrNoSignature
+	if err := CheckFormat(res); err != nil {
+		return err // 서명 없음, 또는 v1인데 경계가 하나로 정해지지 않음(사유에 필드)
 	}
 	own := k.For(id, node)
 	if len(own) == 0 {

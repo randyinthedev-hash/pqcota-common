@@ -20,7 +20,10 @@ import (
 	discoveryv1 "github.com/randyinthedev-hash/pqcota-common/gen/pqcota/discovery/v1"
 )
 
-// Prefix — 서명 문자열 접두어. envelope.signature = "ed25519:<base64>".
+// Prefix — 정준형 v1로 만든 서명의 접두어. envelope.signature = "ed25519:<base64>". 계획 승인 서명도 이 접두어를 쓴다.
+//
+// v0.26.1부터 수집 결과는 [PrefixV2](정준형 v2)로 서명한다. 이 접두어의 결과 서명은 v0.26.0 이하 수집기가 낸
+// 것이고, [CheckV1]을 지날 때만 검증한다.
 const Prefix = "ed25519:"
 
 // Generate — 새 ed25519 키쌍(base64). priv로 서명(collector), pub로 검증(중앙).
@@ -112,8 +115,12 @@ func edgeCanon(e *discoveryv1.ObservedEdge) string {
 		e.GetAppKey(), e.GetAppKeyKind())
 }
 
-// Sign — priv(base64)로 결과에 서명. 반환값을 envelope.signature에 넣는다.
+// Sign — priv(base64)로 결과에 서명. 반환값을 envelope.signature에 넣는다. 정준형 v2([CanonicalV2])로 서명하고
+// [PrefixV2]를 붙인다. v1으로는 더 서명하지 않는다.
 func Sign(privB64 string, res *discoveryv1.CollectionResult) (string, error) {
+	if err := checkNilEdges(res); err != nil {
+		return "", err
+	}
 	sk, err := base64.StdEncoding.DecodeString(strings.TrimSpace(privB64))
 	if err != nil {
 		return "", errors.New("the private key is not base64")
@@ -122,8 +129,8 @@ func Sign(privB64 string, res *discoveryv1.CollectionResult) (string, error) {
 		// ed25519.Sign은 길이가 틀린 키에 panic한다. 공개키를 잘못 넣은 경우가 흔하다(32바이트).
 		return "", fmt.Errorf("the private key is %d bytes, an ed25519 private key is %d", len(sk), ed25519.PrivateKeySize)
 	}
-	sig := ed25519.Sign(ed25519.PrivateKey(sk), Canonical(res))
-	return Prefix + base64.StdEncoding.EncodeToString(sig), nil
+	sig := ed25519.Sign(ed25519.PrivateKey(sk), CanonicalV2(res))
+	return PrefixV2 + base64.StdEncoding.EncodeToString(sig), nil
 }
 
 // SignAll — 결과마다 서명해 envelope.signature에 넣는다. 하나라도 서명하지 못하면 멈추고 오류를 돌려준다 —
@@ -168,8 +175,8 @@ func VerifyFrom(keys map[string]string, res *discoveryv1.CollectionResult) bool 
 // GATE: 배선 필수
 func VerifyBound(keys map[string][]string, res *discoveryv1.CollectionResult) error {
 	id := res.GetEnvelope().GetCollectorId()
-	if !strings.HasPrefix(res.GetEnvelope().GetSignature(), Prefix) {
-		return ErrNoSignature
+	if err := CheckFormat(res); err != nil {
+		return err // 서명 없음, 또는 v1인데 경계가 하나로 정해지지 않음(사유에 필드)
 	}
 	own := keys[id]
 	if len(own) == 0 {
@@ -281,16 +288,18 @@ func ParseCollectorKeys(s string) (bound map[string][]string, legacy []string, e
 
 // Verify — pub(base64) 목록 중 하나로 envelope.signature가 유효하면 true. **어느 키인지 묻지 않는다**(기존 목록
 // 모드). 수집기 ID에 묶어 검증하려면 [VerifyBound].
+//
+// 서명의 접두어로 정준형을 고른다: [PrefixV2]는 [CanonicalV2], [Prefix]는 [Canonical]이고 v1은 [CheckV1]을 지날 때만
+// 본다. 왜 false인지는 [CheckFormat]이 말한다.
 func Verify(pubB64s []string, res *discoveryv1.CollectionResult) bool {
-	s := res.GetEnvelope().GetSignature()
-	if !strings.HasPrefix(s, Prefix) {
-		return false
-	}
-	raw, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(s, Prefix))
+	msg, sigB64, err := signedMessage(res)
 	if err != nil {
 		return false
 	}
-	msg := Canonical(res)
+	raw, err := base64.StdEncoding.DecodeString(sigB64)
+	if err != nil {
+		return false
+	}
 	for _, pb := range pubB64s {
 		pk, err := base64.StdEncoding.DecodeString(strings.TrimSpace(pb))
 		if err != nil || len(pk) != ed25519.PublicKeySize {
