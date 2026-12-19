@@ -174,10 +174,14 @@ var assetColumns = []string{"action", "runtime", "lib", "app_key", "note", "node
 
 // LoadAssetPolicy — CSV로 정책을 읽는다. 헤더: action,runtime,lib,app_key,note[,node]
 //
-//	exclude,openssl,libcrypto.so.*,/usr/bin/python*,python 런타임 — 관리 대상 아님
-//	exclude,*,*,/usr/sbin/sshd,sshd는 OS 패치로 관리
-//	include,openssl,libssl.so.3,*,결제 게이트웨이 — 위 제외의 예외
-//	exclude,openssl,libcrypto*,,OS 패키지,pay-db
+//	action,runtime,lib,app_key,note,node
+//	exclude,openssl,libcrypto.so.*,/usr/bin/python*,python 런타임 — 관리 대상 아님,
+//	exclude,*,*,/usr/sbin/sshd,sshd는 OS 패치로 관리,
+//	include,openssl,libssl.so.3,*,결제 게이트웨이 — 위 제외의 예외,
+//	exclude,openssl,libcrypto*,,"OS 패키지, pay-db에서만",pay-db
+//
+// node 칸을 쓰는 마지막 줄은 첫 줄의 여섯 칸 헤더가 있어야 읽힌다. 헤더가 없으면 다섯 칸까지만 받으므로 그 줄은
+// 거부된다. 메모에 쉼표가 있으면 큰따옴표로 감싼다.
 //
 // 칸 수는 헤더가 정한다(v0.27.0부터). **`node` 칸은 헤더에 `node`를 적었을 때만** 읽는다. 헤더가 없거나 헤더가
 // 다섯 칸이면 다섯 칸까지만 받는다. 받지 않는 꼴: 헤더의 칸 이름·순서가 위와 다름, 그 칸 수를 넘는 칸에 값이 있음.
